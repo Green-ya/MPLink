@@ -1,0 +1,1240 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MPLink node</title>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #1a2230; --border: #2c3a4f;
+    --text: #dce4ee; --muted: #8494ab; --accent: #4da3ff; --ok: #3fce8f;
+    --err: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  h1 .proto { color: var(--accent); font-weight: 600; }
+  h2 { font-size: 16px; color: var(--muted); margin: 28px 0 10px;
+       text-transform: uppercase; letter-spacing: .06em; }
+  .panel {
+    background: var(--panel); border: 1px solid var(--border);
+    border-radius: 10px; padding: 16px;
+  }
+  label { display: block; color: var(--muted); font-size: 13px; margin: 10px 0 4px; }
+  input, textarea, select {
+    width: 100%; padding: 8px 10px; border-radius: 6px;
+    border: 1px solid var(--border); background: var(--bg); color: var(--text);
+    font: inherit;
+  }
+  textarea { resize: vertical; min-height: 72px; font-family: ui-monospace, monospace; font-size: 13px; }
+  button {
+    margin-top: 12px; padding: 8px 18px; border: 0; border-radius: 6px;
+    background: var(--accent); color: #08111e; font-weight: 600; cursor: pointer;
+  }
+  button.ghost { background: transparent; color: var(--accent);
+                 border: 1px solid var(--accent); }
+  button:hover { filter: brightness(1.1); }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; font-size: 12px;
+       text-transform: uppercase; letter-spacing: .05em; }
+  td.mono, .mono { font-family: ui-monospace, monospace; font-size: 12.5px; word-break: break-all; }
+  .msg { margin-top: 10px; font-size: 14px; white-space: pre-wrap; }
+  .msg.ok { color: var(--ok); }
+  .msg.err { color: var(--err); }
+  .token-out {
+    margin-top: 12px; padding: 10px; border-radius: 6px; background: var(--bg);
+    border: 1px solid var(--border); font-family: ui-monospace, monospace;
+    font-size: 12.5px; word-break: break-all;
+  }
+  .row { display: flex; gap: 12px; flex-wrap: wrap; }
+  .row > div { flex: 1; min-width: 200px; }
+  .empty { color: var(--muted); padding: 12px 4px; }
+  .badge {
+    font-size: 12px; padding: 3px 10px; border-radius: 999px;
+    background: var(--accent); color: #08111e; font-weight: 600;
+    vertical-align: middle;
+  }
+  .pbadge {
+    font-size: 11px; padding: 2px 8px; border-radius: 999px;
+    font-weight: 700; text-transform: uppercase; letter-spacing: .05em;
+  }
+  .pbadge.wg { background: #274a68; color: #9ecbff; }
+  .pbadge.awg { background: #4a3567; color: #d3b5ff; }
+  .up { color: var(--ok); }
+  .down { color: var(--err); }
+  #login-overlay {
+    position: fixed; inset: 0; background: rgba(5, 8, 12, .82);
+    display: flex; align-items: center; justify-content: center; z-index: 10;
+  }
+  #login-overlay[hidden] { display: none; }
+  #login-overlay .panel { width: min(400px, 90vw); }
+  #token-btn { margin: 0 0 0 12px; padding: 4px 12px; font-size: 12px; }
+</style>
+</head>
+<body>
+<div id="login-overlay" hidden>
+  <div class="panel">
+    <h2 style="margin-top: 0">API token required</h2>
+    <label for="login-token">Admin bearer token</label>
+    <input id="login-token" type="password" placeholder="token" autocomplete="off">
+    <button id="login-save">Unlock</button>
+    <div class="msg" id="login-msg"></div>
+  </div>
+</div>
+<main>
+  <h1>MPLink <span id="node-name">node</span> <span class="proto" id="proto"></span> <span class="badge" id="role" hidden></span><button class="ghost" id="token-btn">API token</button></h1>
+  <div class="mono" id="node-key" style="color: var(--muted); font-size: 12px"></div>
+
+  <div id="devices-section" hidden>
+    <h2>Devices</h2>
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>Interface</th><th>Proto</th><th>Port</th><th>Role</th><th>Peer</th><th></th></tr>
+        </thead>
+        <tbody id="device-list"></tbody>
+      </table>
+    </div>
+
+    <div class="panel" id="link-edit" hidden style="margin-top: 12px">
+      <div style="margin-bottom: 6px">
+        Manage link <b id="le-title"></b> <span id="le-peer" class="mono" style="color: var(--muted)"></span>
+      </div>
+      <div class="row">
+        <div>
+          <label for="le-endpoint">Remote peer endpoint (host:port, empty = wait for peer)</label>
+          <input id="le-endpoint" placeholder="203.0.113.20:51820">
+        </div>
+        <div style="flex: 0 0 auto">
+          <button class="ghost" id="le-save-ep">Save peer endpoint</button>
+        </div>
+      </div>
+      <div class="row" style="margin-top: 10px">
+        <div>
+          <label for="le-proto">Link protocol</label>
+          <select id="le-proto">
+            <option value="wg">WireGuard</option>
+            <option value="awg">AmneziaWG</option>
+          </select>
+        </div>
+        <div>
+          <label for="le-port">Own listen port (empty = keep current)</label>
+          <input id="le-port" type="number" min="1" max="65535" placeholder="keep">
+        </div>
+        <div>
+          <label for="le-pub">This node's public endpoint for the new token</label>
+          <input id="le-pub" placeholder="203.0.113.10">
+        </div>
+      </div>
+      <button id="le-reissue">Reconfigure &amp; issue token</button>
+      <div class="msg" id="le-msg"></div>
+      <div class="token-out" id="le-token" hidden></div>
+      <button class="ghost" id="le-copy" hidden>Copy token</button>
+    </div>
+
+    <div class="panel" style="margin-top: 12px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px">
+        <b>Link diagnostics</b>
+        <button class="ghost" id="d-run" style="margin:0;padding:4px 12px;font-size:12px">Run diagnostics</button>
+      </div>
+      <div id="d-list" style="font-size: 13px"></div>
+    </div>
+  </div>
+
+  <h2>Peers</h2>
+  <div class="panel">
+    <table id="peer-table">
+      <thead>
+        <tr><th>Public key</th><th>Endpoint</th><th>Allowed IP</th><th>Proto</th></tr>
+      </thead>
+      <tbody id="peer-list"></tbody>
+    </table>
+    <div class="empty" id="peer-empty">No peers configured yet.</div>
+    <button class="ghost" id="refresh">Refresh</button>
+  </div>
+
+  <div id="mesh-section" hidden>
+    <h2>Mesh routes</h2>
+    <div class="panel">
+      <div id="originated" style="margin-bottom: 8px"></div>
+      <table>
+        <thead>
+          <tr><th>Prefix</th><th>Metric</th><th>Next hop</th><th>Seqno</th></tr>
+        </thead>
+        <tbody id="route-list"></tbody>
+      </table>
+      <div class="empty" id="route-empty">No routes learned yet.</div>
+    </div>
+
+    <h2>Mesh links</h2>
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>Neighbor</th><th>Tunnel IP</th><th>RTT</th><th>Proto</th><th>Link</th></tr>
+        </thead>
+        <tbody id="link-list"></tbody>
+      </table>
+    </div>
+
+    <h2>Topology</h2>
+    <div class="panel">
+      <svg id="topo" viewBox="0 0 800 340" style="width: 100%; height: auto; display: block"></svg>
+    </div>
+  </div>
+
+  <h2>Generate pairing token</h2>
+  <div class="panel">
+    <div class="row">
+      <div>
+        <label for="g-name">This node's name (shown to the peer)</label>
+        <input id="g-name" placeholder="node-a" maxlength="64">
+      </div>
+      <div>
+        <label for="g-link">Link</label>
+        <select id="g-link"><option value="">New link</option></select>
+      </div>
+      <div>
+        <label for="g-endpoint">Public endpoint (host:port)</label>
+        <input id="g-endpoint" placeholder="203.0.113.10:51820">
+      </div>
+      <div>
+        <label for="g-proto">Link protocol</label>
+        <select id="g-proto">
+          <option value="wg">WireGuard</option>
+          <option value="awg">AmneziaWG</option>
+        </select>
+      </div>
+      <div>
+        <label for="g-port">Listen port (empty = auto)</label>
+        <input id="g-port" type="number" min="1" max="65535" placeholder="auto">
+      </div>
+    </div>
+    <button id="generate">Generate token</button>
+    <div class="msg" id="g-msg"></div>
+    <div class="token-out" id="g-token" hidden></div>
+    <button class="ghost" id="g-copy" hidden>Copy token</button>
+  </div>
+
+  <h2>Apply pairing token</h2>
+  <div class="panel">
+    <label for="a-token">Token from the remote node</label>
+    <textarea id="a-token" placeholder="MESH1-..."></textarea>
+    <div class="row">
+      <div>
+        <label for="a-endpoint">This node's public endpoint (returns an answer token)</label>
+        <input id="a-endpoint" placeholder="203.0.113.20:51820">
+      </div>
+      <div>
+        <label for="a-port">Listen port for the new link device (empty = auto)</label>
+        <input id="a-port" type="number" min="1" max="65535" placeholder="auto">
+      </div>
+    </div>
+    <label style="display:flex;align-items:center;gap:8px;margin:6px 0 0;color:var(--text)">
+      <input type="checkbox" id="a-nat" style="width:auto"> No public IP (behind NAT) — issue an answer token without an endpoint so the peer waits for my dial-in
+    </label>
+    <button id="apply">Apply token</button>
+    <div class="msg" id="a-msg"></div>
+    <div class="token-out" id="a-answer" hidden></div>
+    <button class="ghost" id="a-copy" hidden>Copy answer token</button>
+  </div>
+
+  <div id="clients-section" hidden>
+    <h2>Native clients</h2>
+    <div class="panel">
+      <table>
+        <thead>
+          <tr><th>Name</th><th>Address</th><th>Public key</th><th>Proto</th><th></th></tr>
+        </thead>
+        <tbody id="client-list"></tbody>
+      </table>
+      <div class="empty" id="client-empty">No clients yet.</div>
+
+      <div class="row" style="margin-top: 12px">
+        <div>
+          <label for="c-name">Client name</label>
+          <input id="c-name" placeholder="mikrotik-rb5009" maxlength="64">
+        </div>
+        <div>
+          <label for="c-endpoint">This node's endpoint as the client reaches it</label>
+          <input id="c-endpoint" placeholder="203.0.113.10:51820">
+        </div>
+        <div>
+          <label for="c-proto">Protocol</label>
+          <select id="c-proto"></select>
+        </div>
+        <div>
+          <label for="c-port">Listen port (empty = auto)</label>
+          <input id="c-port" type="number" min="1" max="65535" placeholder="auto">
+        </div>
+      </div>
+      <div style="margin-top: 10px">
+        <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text)">
+          <input type="checkbox" id="c-custom" style="width:auto"> Custom routes (AllowedIPs)
+        </label>
+        <div id="c-routes" hidden style="margin-top:8px">
+          <div id="c-route-choices" style="display:flex;flex-wrap:wrap;gap:6px 16px"></div>
+          <input id="c-routes-extra" placeholder="Additional CIDRs, comma-separated (e.g. 10.50.0.0/16)" style="margin-top:8px">
+        </div>
+      </div>
+      <button id="c-create">Add client</button>
+      <div class="msg" id="c-msg"></div>
+    </div>
+
+    <div class="panel" id="c-view" hidden style="margin-top: 12px">
+      <div class="row">
+        <div>
+          <label for="c-format">Config format for <b id="c-view-name"></b></label>
+          <select id="c-format">
+            <option value="wg">wg-quick / Amnezia</option>
+            <option value="mikrotik">MikroTik RouterOS v7</option>
+          </select>
+        </div>
+      </div>
+      <textarea id="c-config" readonly style="min-height: 180px; margin-top: 10px"></textarea>
+      <div>
+        <button class="ghost" id="c-copy">Copy</button>
+        <button class="ghost" id="c-download">Download</button>
+      </div>
+      <div style="margin-top: 14px; text-align: center">
+        <img id="c-qr" alt="QR with the config (contains the private key)"
+             style="max-width: 240px; width: 100%; background: #fff; border-radius: 8px; padding: 8px" hidden>
+      </div>
+    </div>
+  </div>
+
+  <div id="proxy-section" hidden>
+    <h2>Exit proxy</h2>
+    <div class="panel">
+      <div style="margin-bottom: 8px; color: var(--muted); font-size: 13px">
+        Local SOCKS5 + HTTP CONNECT listener on the same port. Traffic exits through the chosen mesh exit node.
+        Status: <b id="p-status">loading…</b>
+      </div>
+      <label style="display:flex;align-items:center;gap:8px;margin:0;color:var(--text)">
+        <input type="checkbox" id="p-enabled" style="width:auto"> Enable local proxy
+      </label>
+      <div class="row" style="margin-top: 8px">
+        <div>
+          <label for="p-listen">Listen address (non-loopback requires a password)</label>
+          <input id="p-listen" placeholder="127.0.0.1:1080">
+        </div>
+        <div>
+          <label for="p-exit">Exit node</label>
+          <select id="p-exit"></select>
+        </div>
+      </div>
+      <div class="row" style="margin-top: 8px">
+        <div>
+          <label for="p-user">Proxy username</label>
+          <input id="p-user" autocomplete="off">
+        </div>
+        <div>
+          <label for="p-pass">Proxy password (leave blank to keep current)</label>
+          <input id="p-pass" type="password" autocomplete="new-password">
+        </div>
+      </div>
+      <button id="p-save">Save proxy settings</button>
+      <div class="msg" id="p-msg"></div>
+      <div class="mono" id="p-usage" style="margin-top: 8px; color: var(--muted)" hidden></div>
+    </div>
+  </div>
+
+  <h2>Node backup</h2>
+  <div class="panel">
+    <p style="margin: 0 0 8px; color: var(--muted); font-size: 13px">
+      Exports the node identity, tunnel devices (keys, peers, ports) and native clients as one JSON file.
+      Restore on a fresh node to re-deploy with the same identity; overwriting existing links/clients asks for confirmation.
+    </p>
+    <button class="ghost" id="b-export">Download backup</button>
+    <div class="row" style="margin-top: 8px; align-items: flex-end">
+      <div>
+        <label for="b-file">Restore from backup JSON</label>
+        <input id="b-file" type="file" accept=".json,application/json">
+      </div>
+      <div style="flex: 0 0 auto">
+        <button class="ghost" id="b-restore">Restore</button>
+      </div>
+    </div>
+    <div class="msg" id="b-msg"></div>
+  </div>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let nodeProto = "wg";
+let nodeName = "this node";
+let nodeDevices = [];
+
+// protoBadge renders a small colored pill for a tunnel protocol.
+function protoBadge(proto) {
+  const s = document.createElement("span");
+  s.className = "pbadge " + (proto || "");
+  s.textContent = proto || "?";
+  return s;
+}
+
+// deviceProto resolves the protocol of a client record's device: an empty
+// device means the primary one.
+function deviceProto(devName) {
+  const d = devName
+    ? nodeDevices.find((x) => x.name === devName)
+    : nodeDevices.find((x) => x.primary);
+  return d ? d.proto : nodeProto;
+}
+
+// hashHue maps a string to a stable hue (0-359), giving every node its own
+// recognizable color identity.
+function hashHue(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
+  return h % 360;
+}
+
+async function loadNode() {
+  try {
+    const n = await api("/api/node");
+    nodeProto = n.proto;
+    nodeName = n.name || "this node";
+    nodeDevices = n.devices || [];
+    const hue = hashHue(n.name || n.public_key);
+    const root = document.documentElement.style;
+    root.setProperty("--bg", `hsl(${hue} 30% 9%)`);
+    root.setProperty("--panel", `hsl(${hue} 24% 14%)`);
+    root.setProperty("--border", `hsl(${hue} 20% 26%)`);
+    $("node-name").textContent = n.name;
+    $("node-name").style.color = `hsl(${hue} 70% 68%)`;
+    $("proto").textContent = n.proto;
+    if (n.role && n.role !== "node") {
+      $("role").textContent = n.role;
+      $("role").hidden = false;
+    }
+    $("node-key").textContent = n.public_key;
+    document.title = "MPLink " + n.name;
+    if (!$("g-name").value) $("g-name").value = n.name;
+    if (n.proto === "awg") $("g-proto").value = "awg";
+    renderDevices();
+    fillLinkChoices();
+    fillClientProtos();
+  } catch (e) {
+    $("node-key").textContent = "node info unavailable: " + e.message;
+  }
+}
+
+// renderDevices lists every tunnel device of the node: the primary one,
+// per-link devices and dedicated client devices, each with its protocol.
+function renderDevices() {
+  if (!nodeDevices.length) return;
+  $("devices-section").hidden = false;
+  const tb = $("device-list");
+  tb.innerHTML = "";
+  for (const d of nodeDevices) {
+    const tr = document.createElement("tr");
+    const name = document.createElement("td");
+    name.className = "mono";
+    name.textContent = d.name;
+    tr.appendChild(name);
+    const proto = document.createElement("td");
+    proto.appendChild(protoBadge(d.proto));
+    tr.appendChild(proto);
+    const port = document.createElement("td");
+    port.className = "mono";
+    port.textContent = String(d.listen_port);
+    tr.appendChild(port);
+    const role = document.createElement("td");
+    role.textContent = d.primary ? "primary" : (d.link ? "link" : "clients");
+    tr.appendChild(role);
+    const peer = document.createElement("td");
+    peer.className = "mono";
+    peer.textContent = d.peer_name || (d.peer_node_id ? shortKey(d.peer_node_id) : "—");
+    tr.appendChild(peer);
+    const actions = document.createElement("td");
+    actions.style.whiteSpace = "nowrap";
+    if (d.link) {
+      const edit = document.createElement("button");
+      edit.className = "ghost";
+      edit.style.cssText = "margin:0 6px 0 0;padding:4px 10px;font-size:12px";
+      edit.textContent = "Edit";
+      edit.onclick = () => openLinkEdit(d.link);
+      const del = document.createElement("button");
+      del.className = "ghost";
+      del.style.cssText = "margin:0;padding:4px 10px;font-size:12px";
+      del.textContent = "Delete";
+      del.onclick = () => deleteLink(d.link, d.name, !!d.peer_node_id);
+      actions.appendChild(edit);
+      actions.appendChild(del);
+    }
+    tr.appendChild(actions);
+    tb.appendChild(tr);
+  }
+}
+
+// --- Diagnostics (Sprint 9) ---
+
+async function runDiagnostics() {
+  try {
+    const data = await api("/api/diagnostics");
+    const box = $("d-list");
+    box.innerHTML = "";
+    if (!data.devices || !data.devices.length) {
+      box.innerHTML = '<span class="empty">No devices to inspect.</span>';
+      return;
+    }
+    for (const d of data.devices) {
+      const row = document.createElement("div");
+      row.style.cssText = "padding:8px 0;border-top:1px solid var(--border)";
+      const hs = d.handshake_age_s < 0 ? "no handshake" : "handshake " + d.handshake_age_s + "s ago";
+      const title = document.createElement("div");
+      title.className = "mono";
+      title.textContent = d.iface + " [" + d.proto + "] " + d.role +
+        " · UDP " + d.kernel_port + (d.peer_endpoint ? " → " + d.peer_endpoint : "") +
+        " · " + hs + " · rx " + d.rx_bytes + " / tx " + d.tx_bytes;
+      row.appendChild(title);
+      if (d.issues && d.issues.length) {
+        for (const issue of d.issues) {
+          const div = document.createElement("div");
+          div.style.color = "var(--err)";
+          div.textContent = "• " + issue;
+          row.appendChild(div);
+        }
+      } else {
+        const ok = document.createElement("div");
+        ok.style.color = "var(--ok)";
+        ok.textContent = "• no issues detected";
+        row.appendChild(ok);
+      }
+      box.appendChild(row);
+    }
+  } catch (e) {
+    show($("le-msg"), "Diagnostics: " + e.message, false);
+  }
+}
+
+$("d-run").onclick = runDiagnostics;
+
+// --- Link management (Sprint 8) ---
+
+let editingLink = "";
+
+function openLinkEdit(linkID) {
+  const d = nodeDevices.find((x) => x.link === linkID);
+  if (!d) return;
+  editingLink = linkID;
+  $("link-edit").hidden = false;
+  $("le-title").textContent = d.name + " · UDP " + d.listen_port;
+  $("le-peer").textContent = d.peer_name ? "→ " + d.peer_name : "(pending — no peer yet)";
+  $("le-endpoint").value = d.peer_endpoint || "";
+  $("le-proto").value = d.proto;
+  $("le-port").value = "";
+  $("le-pub").value = "";
+  $("le-token").hidden = true;
+  $("le-copy").hidden = true;
+  show($("le-msg"), d.peer_node_id
+    ? "Changing protocol or port recreates the device and returns a new token for the peer."
+    : "Apply the peer's token first, or generate a re-share token from the Generate form below.", true);
+  $("link-edit").scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+
+$("le-save-ep").onclick = async () => {
+  if (!editingLink) return;
+  try {
+    const data = await api("/api/links/" + encodeURIComponent(editingLink), {
+      method: "PATCH",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({peer_endpoint: $("le-endpoint").value.trim()}),
+    });
+    let msg = data.peer.endpoint
+      ? "Peer endpoint updated to " + data.peer.endpoint + "."
+      : "Peer endpoint cleared — waiting for the remote node to dial in.";
+    if (data.warning) msg += " Note: " + data.warning;
+    show($("le-msg"), msg, true);
+    loadNode();
+    loadPeers();
+  } catch (e) {
+    show($("le-msg"), e.message, false);
+  }
+};
+
+$("le-reissue").onclick = async () => {
+  if (!editingLink) return;
+  $("le-token").hidden = true;
+  $("le-copy").hidden = true;
+  try {
+    const data = await api("/api/pair/generate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        name: nodeName,
+        endpoint: $("le-pub").value.trim(),
+        proto: $("le-proto").value,
+        link: editingLink,
+        listen_port: parseInt($("le-port").value, 10) || 0,
+      }),
+    });
+    $("le-token").textContent = data.token;
+    $("le-token").hidden = false;
+    $("le-copy").hidden = false;
+    let msg = "Link reconfigured on UDP " + data.listen_port + " (" + $("le-proto").value + "). Apply the new token on the peer node.";
+    if (data.warning) msg += " Note: " + data.warning;
+    show($("le-msg"), msg, true);
+    loadNode();
+    loadPeers();
+  } catch (e) {
+    show($("le-msg"), e.message, false);
+  }
+};
+
+$("le-copy").onclick = async () => {
+  await navigator.clipboard.writeText($("le-token").textContent);
+  show($("le-msg"), "Copied to clipboard.", true);
+};
+
+async function deleteLink(linkID, iface, paired) {
+  if (paired && !confirm("Delete link " + shortKey(linkID) + " on " + iface + "? The tunnel device, peer and mesh routes will be removed.")) return;
+  try {
+    await api("/api/links/" + encodeURIComponent(linkID), {method: "DELETE"});
+    if (editingLink === linkID) { $("link-edit").hidden = true; editingLink = ""; }
+    loadNode();
+    loadPeers();
+    loadRoutes();
+  } catch (e) {
+    $("link-edit").hidden = false;
+    show($("le-msg"), e.message, false);
+  }
+}
+
+// fillLinkChoices lets Generate re-share or answer an existing link device
+// instead of always allocating a new one (the manual pairing answer step).
+function fillLinkChoices() {
+  const sel = $("g-link");
+  const prev = sel.value;
+  sel.innerHTML = "";
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = "New link";
+  sel.appendChild(def);
+  for (const d of nodeDevices) {
+    if (!d.link) continue;
+    const o = document.createElement("option");
+    o.value = d.link;
+    o.textContent = d.name + " · " + d.proto + " · UDP " + d.listen_port +
+      (d.peer_node_id ? " · re-share" : " · pending (no peer yet)");
+    sel.appendChild(o);
+  }
+  sel.value = Array.from(sel.options).some(o => o.value === prev) ? prev : "";
+}
+
+$("g-link").onchange = () => {
+  const d = nodeDevices.find(x => x.link === $("g-link").value);
+  if (d) {
+    $("g-proto").value = d.proto;
+    $("g-port").value = "";
+  }
+};
+
+// fillClientProtos offers the primary protocol plus an explicit choice for
+// the dedicated per-protocol client devices.
+function fillClientProtos() {
+  const sel = $("c-proto");
+  if (sel.options.length) return; // filled once
+  const def = document.createElement("option");
+  def.value = "";
+  def.textContent = "Primary (" + nodeProto + ")";
+  sel.appendChild(def);
+  for (const p of ["wg", "awg"]) {
+    const o = document.createElement("option");
+    o.value = p;
+    o.textContent = p === "wg" ? "WireGuard" : "AmneziaWG";
+    sel.appendChild(o);
+  }
+}
+
+function shortKey(k) { return k.length > 12 ? k.slice(0, 10) + "…" : k; }
+
+async function loadRoutes() {
+  try {
+    const data = await api("/api/routes");
+    $("mesh-section").hidden = false;
+
+    $("originated").innerHTML = data.originated && data.originated.length
+      ? 'Originating: <span class="mono">' + data.originated.join(", ") + "</span>"
+      : "";
+
+    const rt = $("route-list");
+    rt.innerHTML = "";
+    $("route-empty").style.display = data.routes.length ? "none" : "block";
+    for (const r of data.routes) {
+      const tr = document.createElement("tr");
+      for (const val of [r.prefix, String(r.metric), shortKey(r.next_hop), String(r.seqno)]) {
+        const td = document.createElement("td");
+        td.className = "mono";
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      rt.appendChild(tr);
+    }
+
+    const lt = $("link-list");
+    lt.innerHTML = "";
+    for (const n of data.neighbors) {
+      const tr = document.createElement("tr");
+      const rtt = n.rtt_us ? (n.rtt_us / 1000).toFixed(1) + " ms" : "—";
+      const label = n.name ? n.name + " (" + shortKey(n.id) + ")" : shortKey(n.id);
+      const vals = [label, n.addr, rtt];
+      for (const val of vals) {
+        const td = document.createElement("td");
+        td.className = "mono";
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      const proto = document.createElement("td");
+      proto.appendChild(protoBadge(n.proto));
+      tr.appendChild(proto);
+      const st = document.createElement("td");
+      st.textContent = n.up ? "up" : "down";
+      st.className = n.up ? "up" : "down";
+      if (n.error) st.title = n.error;
+      tr.appendChild(st);
+      lt.appendChild(tr);
+    }
+    renderTopology(data.neighbors);
+    renderClientRouteChoices(data);
+  } catch (e) {
+    $("mesh-section").hidden = true; // mesh disabled on this node
+  }
+}
+
+// renderClientRouteChoices populates the optional per-client route picker
+// with the prefixes currently known to the mesh (this node's originated
+// prefixes pre-checked, matching the automatic gateway behavior).
+function renderClientRouteChoices(data) {
+  const box = $("c-route-choices");
+  box.innerHTML = "";
+  const nhNames = {};
+  for (const n of data.neighbors || []) nhNames[n.id] = n.name || shortKey(n.id);
+  const seen = {};
+  const add = (prefix, label, checked) => {
+    if (seen[prefix]) return;
+    seen[prefix] = true;
+    const lbl = document.createElement("label");
+    lbl.style.cssText = "display:flex;align-items:center;gap:6px;margin:0;color:var(--text);font-size:13px";
+    const cb = document.createElement("input");
+    cb.type = "checkbox";
+    cb.value = prefix;
+    cb.checked = !!checked;
+    cb.style.width = "auto";
+    lbl.appendChild(cb);
+    lbl.appendChild(document.createTextNode(label));
+    box.appendChild(lbl);
+  };
+  for (const p of data.originated || []) {
+    add(p, p === "0.0.0.0/0" ? "Internet (0.0.0.0/0) — this node" : p + " — this node", true);
+  }
+  for (const r of data.routes || []) {
+    const nh = nhNames[r.next_hop] || shortKey(r.next_hop);
+    const label = r.prefix === "0.0.0.0/0"
+      ? "Internet (0.0.0.0/0) — exit: " + nh
+      : r.prefix + " — via " + nh;
+    add(r.prefix, label, false);
+  }
+  if (!Object.keys(seen).length) {
+    box.textContent = "No mesh prefixes known yet — enter CIDRs below.";
+  }
+}
+
+$("c-custom").onchange = () => {
+  $("c-routes").hidden = !$("c-custom").checked;
+};
+
+// Auth: the admin bearer token lives in localStorage; every API call sends
+// it. A 401 brings up the login overlay (the API stays usable for the mesh
+// transport, which authenticates with the same token).
+const TOKEN_KEY = "mplink.token";
+
+function getToken() { return localStorage.getItem(TOKEN_KEY) || ""; }
+
+function showLogin(msg) {
+  $("login-overlay").hidden = false;
+  if (msg) show($("login-msg"), msg, false);
+  $("login-token").focus();
+}
+
+function hideLogin() {
+  $("login-overlay").hidden = true;
+  $("login-msg").textContent = "";
+}
+
+async function api(path, opts) {
+  opts = opts || {};
+  const token = getToken();
+  if (token) {
+    opts.headers = Object.assign({}, opts.headers, {Authorization: "Bearer " + token});
+  }
+  const res = await fetch(path, opts);
+  let body = {};
+  try { body = await res.json(); } catch (e) { /* empty body */ }
+  if (res.status === 401) {
+    showLogin(body.error || "authentication required");
+    throw new Error(body.error || "authentication required");
+  }
+  if (!res.ok) {
+    const err = new Error(body.error || ("HTTP " + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return body;
+}
+
+$("login-save").onclick = async () => {
+  const token = $("login-token").value.trim();
+  if (!token) { show($("login-msg"), "Token must not be empty.", false); return; }
+  localStorage.setItem(TOKEN_KEY, token);
+  try {
+    await api("/api/node"); // probe: bad token reopens the overlay via 401
+    hideLogin();
+    $("login-token").value = "";
+    loadNode(); loadPeers(); loadRoutes(); loadClients(); loadProxy();
+  } catch (e) { /* overlay already shown by api() */ }
+};
+$("login-token").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("login-save").click();
+});
+$("token-btn").onclick = () => {
+  $("login-token").value = getToken();
+  showLogin();
+};
+
+function show(el, text, ok) {
+  el.textContent = text;
+  el.className = "msg " + (ok ? "ok" : "err");
+}
+
+// renderTopology draws the link star around this node: the routing protocol
+// is distance-vector, so direct neighbors are what the node can vouch for.
+function renderTopology(neighbors) {
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = $("topo");
+  svg.innerHTML = "";
+  const cx = 400, cy = 170, R = 118;
+  const mk = (tag, attrs, text) => {
+    const el = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    return el;
+  };
+
+  const selfHue = hashHue(nodeName);
+  neighbors.forEach((n, i) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * i) / neighbors.length;
+    const x = cx + R * Math.cos(angle), y = cy + R * Math.sin(angle);
+    const hue = hashHue(n.name || n.id);
+    svg.appendChild(mk("line", {
+      x1: cx, y1: cy, x2: x, y2: y,
+      stroke: n.up ? "#3fce8f" : "#ff6b6b", "stroke-width": n.up ? 2.5 : 1.5,
+      "stroke-dasharray": n.up ? "" : "5 4", opacity: 0.85,
+    }));
+    if (n.up && n.rtt_us) {
+      svg.appendChild(mk("text", {
+        x: (cx + x) / 2 + 6, y: (cy + y) / 2 - 4,
+        fill: "#8494ab", "font-size": 11, "font-family": "ui-monospace, monospace",
+      }, (n.proto ? n.proto + " · " : "") + (n.rtt_us / 1000).toFixed(1) + " ms"));
+    } else if (n.proto) {
+      svg.appendChild(mk("text", {
+        x: (cx + x) / 2 + 6, y: (cy + y) / 2 - 4,
+        fill: "#8494ab", "font-size": 11, "font-family": "ui-monospace, monospace",
+      }, n.proto));
+    }
+    svg.appendChild(mk("circle", {
+      cx: x, cy: y, r: 16, fill: `hsl(${hue} 55% 42%)`,
+      stroke: n.up ? "#dce4ee" : "#ff6b6b", "stroke-width": 1.5,
+    }));
+    svg.appendChild(mk("text", {
+      x: x, y: y - 24, "text-anchor": "middle", fill: `hsl(${hue} 70% 72%)`,
+      "font-size": 13, "font-weight": 600,
+    }, n.name || shortKey(n.id)));
+    svg.appendChild(mk("text", {
+      x: x, y: y + 32, "text-anchor": "middle", fill: "#8494ab", "font-size": 10.5,
+      "font-family": "ui-monospace, monospace",
+    }, (n.role && n.role !== "node" ? n.role + " · " : "") + n.addr));
+  });
+
+  svg.appendChild(mk("circle", {
+    cx: cx, cy: cy, r: 22, fill: `hsl(${selfHue} 55% 42%)`,
+    stroke: "#dce4ee", "stroke-width": 2,
+  }));
+  svg.appendChild(mk("text", {
+    x: cx, y: cy + 44, "text-anchor": "middle", fill: `hsl(${selfHue} 70% 72%)`,
+    "font-size": 14, "font-weight": 700,
+  }, nodeName));
+  if (!neighbors.length) {
+    svg.appendChild(mk("text", {
+      x: cx, y: cy - 40, "text-anchor": "middle", fill: "#8494ab", "font-size": 12,
+    }, "no neighbors yet"));
+  }
+}
+
+async function loadPeers() {
+  const tbody = $("peer-list");
+  try {
+    const data = await api("/api/peers");
+    tbody.innerHTML = "";
+    $("peer-empty").style.display = data.peers.length ? "none" : "block";
+    for (const p of data.peers) {
+      const tr = document.createElement("tr");
+      for (const [cls, val] of [["mono", p.public_key], ["", p.endpoint || "—"], ["mono", p.allowed_ip]]) {
+        const td = document.createElement("td");
+        td.className = cls;
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      const proto = document.createElement("td");
+      const badge = protoBadge(p.proto);
+      if (p.iface) badge.title = p.iface;
+      proto.appendChild(badge);
+      tr.appendChild(proto);
+      tbody.appendChild(tr);
+    }
+  } catch (e) {
+    tbody.innerHTML = "";
+    $("peer-empty").style.display = "block";
+    $("peer-empty").textContent = "Failed to load peers: " + e.message;
+  }
+}
+
+$("refresh").onclick = () => { loadPeers(); loadRoutes(); };
+
+$("generate").onclick = async () => {
+  $("g-token").hidden = true;
+  $("g-copy").hidden = true;
+  try {
+    const link = $("g-link").value;
+    const data = await api("/api/pair/generate", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        name: $("g-name").value.trim(),
+        endpoint: $("g-endpoint").value.trim(),
+        proto: $("g-proto").value,
+        link: link || undefined,
+        listen_port: parseInt($("g-port").value, 10) || 0,
+      }),
+    });
+    $("g-token").textContent = data.token;
+    $("g-token").hidden = false;
+    $("g-copy").hidden = false;
+    const via = data.listen_port ? " (UDP " + data.listen_port + ")" : "";
+    const hint = link
+      ? "Token ready for the existing link" + via + " — send it to the peer node and apply it there."
+      : "Token generated" + via + " — apply it on the peer node with its public endpoint filled in, then apply the answer token it returns here.";
+    show($("g-msg"), hint, true);
+    loadNode(); // the new link device shows up in the devices table
+  } catch (e) {
+    show($("g-msg"), e.message, false);
+  }
+};
+
+$("g-copy").onclick = async () => {
+  await navigator.clipboard.writeText($("g-token").textContent);
+  show($("g-msg"), "Copied to clipboard.", true);
+};
+
+$("apply").onclick = async () => {
+  $("a-answer").hidden = true;
+  $("a-copy").hidden = true;
+  try {
+    const data = await api("/api/pair/apply", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        token: $("a-token").value.trim(),
+        name: nodeName,
+        endpoint: $("a-nat").checked ? "" : $("a-endpoint").value.trim(),
+        nat: $("a-nat").checked,
+        listen_port: parseInt($("a-port").value, 10) || 0,
+      }),
+    });
+    const peerDesc = data.peer.iface ? " on " + data.peer.iface : "";
+    if (data.answer_token) {
+      $("a-answer").textContent = data.answer_token;
+      $("a-answer").hidden = false;
+      $("a-copy").hidden = false;
+      show($("a-msg"), "Peer added" + peerDesc + " (" + data.peer.allowed_ip + "). Now send the answer token below back to the remote node and apply it there — until then the link stays down.", true);
+    } else {
+      show($("a-msg"), "Peer added" + peerDesc + ": " + data.peer.public_key.slice(0, 12) + "… (" + data.peer.allowed_ip + "). Fill in This node's public endpoint next time to also get the answer token.", true);
+    }
+    if (data.warning) show($("a-msg"), $("a-msg").textContent + " Note: " + data.warning, true);
+    $("a-token").value = "";
+    loadPeers();
+    loadNode(); // an applied link token creates a device on this side too
+  } catch (e) {
+    show($("a-msg"), e.message, false);
+  }
+};
+
+$("a-copy").onclick = async () => {
+  await navigator.clipboard.writeText($("a-answer").textContent);
+  show($("a-msg"), "Answer token copied — paste and apply it on the remote node.", true);
+};
+
+// --- Native clients (Sprint 6) ---
+
+async function fetchText(path) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers.Authorization = "Bearer " + token;
+  const res = await fetch(path, {headers});
+  if (res.status === 401) { showLogin("authentication required"); throw new Error("authentication required"); }
+  if (!res.ok) {
+    let msg = "HTTP " + res.status;
+    try { msg = (await res.json()).error || msg; } catch (e) { /* not json */ }
+    throw new Error(msg);
+  }
+  return res;
+}
+
+let clientViewName = "";
+
+async function loadClients() {
+  try {
+    const data = await api("/api/clients");
+    $("clients-section").hidden = false;
+    const tb = $("client-list");
+    tb.innerHTML = "";
+    $("client-empty").style.display = data.clients.length ? "none" : "block";
+    for (const c of data.clients) {
+      const tr = document.createElement("tr");
+      const nameLabel = c.name + (c.routes && c.routes.length ? " (custom routes)" : "");
+      for (const [cls, val] of [["", nameLabel], ["mono", c.address], ["mono", shortKey(c.public_key)]]) {
+        const td = document.createElement("td");
+        td.className = cls;
+        td.textContent = val;
+        tr.appendChild(td);
+      }
+      const proto = document.createElement("td");
+      const badge = protoBadge(deviceProto(c.device));
+      if (c.device) badge.title = c.device;
+      proto.appendChild(badge);
+      tr.appendChild(proto);
+      const actions = document.createElement("td");
+      const cfg = document.createElement("button");
+      cfg.className = "ghost";
+      cfg.style.margin = "0 6px 0 0";
+      cfg.textContent = "Config";
+      cfg.onclick = () => showClientConfig(c.name);
+      const del = document.createElement("button");
+      del.className = "ghost";
+      del.style.margin = "0";
+      del.textContent = "Delete";
+      del.onclick = () => deleteClient(c.name);
+      actions.appendChild(cfg);
+      actions.appendChild(del);
+      tr.appendChild(actions);
+      tb.appendChild(tr);
+    }
+  } catch (e) {
+    // 404: the client manager is disabled on this node — keep the panel hidden.
+  }
+}
+
+async function showClientConfig(name) {
+  clientViewName = name;
+  $("c-view").hidden = false;
+  $("c-view-name").textContent = name;
+  await reloadClientConfig();
+  $("c-view").scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+
+async function reloadClientConfig() {
+  const format = $("c-format").value;
+  const res = await fetchText("/api/clients/" + encodeURIComponent(clientViewName) +
+    "/config?format=" + format);
+  $("c-config").value = await res.text();
+  // The QR PNG needs the auth header, so fetch it as a blob (no-store: it
+  // carries the client's private key).
+  const qr = await fetchText("/api/clients/" + encodeURIComponent(clientViewName) +
+    "/qr?format=" + format);
+  const img = $("c-qr");
+  if (img.dataset.url) URL.revokeObjectURL(img.dataset.url);
+  img.src = URL.createObjectURL(await qr.blob());
+  img.dataset.url = img.src;
+  img.hidden = false;
+}
+
+$("c-format").onchange = () => { if (clientViewName) reloadClientConfig(); };
+
+$("c-copy").onclick = async () => {
+  await navigator.clipboard.writeText($("c-config").value);
+  show($("c-msg"), "Config copied.", true);
+};
+
+$("c-download").onclick = () => {
+  const format = $("c-format").value;
+  const ext = format === "mikrotik" ? "rsc" : "conf";
+  const blob = new Blob([$("c-config").value], {type: "text/plain"});
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "mplink-" + clientViewName + "-" + format + "." + ext;
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+
+async function deleteClient(name) {
+  try {
+    await api("/api/clients/" + encodeURIComponent(name), {method: "DELETE"});
+    if (clientViewName === name) { $("c-view").hidden = true; clientViewName = ""; }
+    show($("c-msg"), "Client " + name + " removed.", true);
+    loadClients();
+  } catch (e) {
+    show($("c-msg"), e.message, false);
+  }
+}
+
+$("c-create").onclick = async () => {
+  let routes;
+  if ($("c-custom").checked) {
+    const picked = Array.from(document.querySelectorAll("#c-route-choices input:checked")).map((el) => el.value);
+    const extra = $("c-routes-extra").value.split(",").map((s) => s.trim()).filter(Boolean);
+    routes = picked.concat(extra);
+    if (!routes.length) { show($("c-msg"), "Select at least one route or uncheck Custom routes.", false); return; }
+  }
+  try {
+    const data = await api("/api/clients", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        name: $("c-name").value.trim(),
+        endpoint: $("c-endpoint").value.trim(),
+        proto: $("c-proto").value,
+        listen_port: parseInt($("c-port").value, 10) || 0,
+        routes: routes,
+      }),
+    });
+    $("c-name").value = "";
+    $("c-routes-extra").value = "";
+    show($("c-msg"), "Client " + data.name + " added (" + data.address + ").", true);
+    loadClients();
+    loadNode(); // a non-primary protocol creates a client device
+    showClientConfig(data.name);
+  } catch (e) {
+    show($("c-msg"), e.message, false);
+  }
+};
+
+// --- Exit proxy (Sprint 8c) ---
+
+async function loadProxy() {
+  try {
+    const data = await api("/api/proxy");
+    $("proxy-section").hidden = false;
+    const cfg = data.config || {};
+    $("p-enabled").checked = !!cfg.enabled;
+    $("p-listen").value = cfg.listen || "127.0.0.1:1080";
+    $("p-user").value = cfg.username || "";
+    $("p-pass").value = "";
+    $("p-pass").dataset.set = data.has_password ? "1" : "";
+    const sel = $("p-exit");
+    sel.innerHTML = "";
+    const auto = document.createElement("option");
+    auto.value = "";
+    auto.textContent = "Auto (best metric)";
+    sel.appendChild(auto);
+    for (const ex of data.exits || []) {
+      const o = document.createElement("option");
+      o.value = ex.node_id;
+      o.textContent = (ex.name || shortKey(ex.node_id)) + " · " + ex.addr;
+      sel.appendChild(o);
+    }
+    sel.value = cfg.exit_node_id || "";
+    if (sel.value !== (cfg.exit_node_id || "")) sel.value = "";
+    const running = !!data.running_addr;
+    $("p-status").textContent = running ? "running on " + data.running_addr : "stopped";
+    $("p-status").className = running ? "up" : "";
+    if (running && cfg.username) {
+      $("p-usage").textContent = "curl -x socks5h://" + cfg.username + ":<password>@" + data.running_addr + " https://ifconfig.me";
+      $("p-usage").hidden = false;
+    } else {
+      $("p-usage").hidden = true;
+    }
+  } catch (e) {
+    $("proxy-section").hidden = true;
+  }
+}
+
+$("p-save").onclick = async () => {
+  const listen = $("p-listen").value.trim() || "127.0.0.1:1080";
+  const user = $("p-user").value.trim();
+  let pass = $("p-pass").value;
+  const host = listen.split(":")[0];
+  if ($("p-enabled").checked && host !== "127.0.0.1" && host !== "localhost" && host !== "::1" && !pass && !$("p-pass").dataset.set) {
+    pass = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((b) => "abcdefghijkmnopqrstuvwxyz23456789"[b % 32]).join("");
+  }
+  try {
+    await api("/api/proxy", {
+      method: "PUT",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        enabled: $("p-enabled").checked,
+        listen: listen,
+        exit_node_id: $("p-exit").value,
+        username: user,
+        password: pass,
+      }),
+    });
+    show($("p-msg"), "Proxy settings saved." + (pass ? " Password: " + pass : ""), true);
+    loadProxy();
+  } catch (e) {
+    show($("p-msg"), e.message, false);
+  }
+};
+
+$("b-export").onclick = async () => {
+  try {
+    const data = await api("/api/backup");
+    const blob = new Blob([JSON.stringify(data, null, 2)], {type: "application/json"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "mplink-backup-" + (nodeName || "node") + ".json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    show($("b-msg"), "Backup downloaded (" + data.devices.length + " devices, " + data.clients.length + " clients).", true);
+  } catch (e) {
+    show($("b-msg"), e.message, false);
+  }
+};
+
+$("b-restore").onclick = async () => {
+  const f = $("b-file").files[0];
+  if (!f) { show($("b-msg"), "Choose a backup JSON file first.", false); return; }
+  try {
+    const text = await f.text();
+    JSON.parse(text); // reject non-JSON before uploading
+    const opts = {method: "POST", headers: {"Content-Type": "application/json"}, body: text};
+    let data;
+    try {
+      data = await api("/api/backup", opts);
+    } catch (e) {
+      if (e.status !== 409 || !confirm("This node already has links or clients. Overwrite them with the backup?")) throw e;
+      data = await api("/api/backup?force=1", opts);
+    }
+    let msg = "Restored " + data.devices + " devices and " + data.clients + " clients.";
+    if (data.identity_changed) msg += "\nNode identity changed — restart the node container to apply it to the running mesh engine.";
+    show($("b-msg"), msg, true);
+    $("b-file").value = "";
+    loadNode(); loadPeers(); loadClients(); loadRoutes();
+  } catch (e) {
+    show($("b-msg"), e.message, false);
+  }
+};
+
+loadNode();
+loadPeers();
+loadRoutes();
+loadClients();
+loadProxy();
+runDiagnostics();
+</script>
+</body>
+</html>

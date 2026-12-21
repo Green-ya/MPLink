@@ -1,0 +1,2 @@
+# Force LF everywhere so Docker/Linux checks (gofmt, vet) match the Linux dev box.
+* text=auto eol=lf

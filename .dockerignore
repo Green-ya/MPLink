@@ -1,0 +1,5 @@
+.git
+deploy
+tmp
+*.md
+!third_party/**/*.md

@@ -1,0 +1,58 @@
+# Standalone MPLink node (e.g. a remote VPS with a public IP).
+#
+# Host requirements (Linux):
+#   - wireguard kernel support (built-in since 5.6 or `wireguard` module)
+#   - `ipip` module for mesh transit tunnels
+#   - `amneziawg` kernel module (3.x) only when PROTO=awg
+#   - UDP ${WG_PORT} and 51821-51840 open in the firewall/security group
+#
+# Usage:
+#   cp .env.example .env   # edit token, name and tunnel address
+#   docker compose up -d
+#   ssh -L 8080:127.0.0.1:8080 root@<server-ip>   # then open http://127.0.0.1:8080
+name: mplink-node
+
+services:
+  node:
+    image: ${MPLINK_IMAGE:-yaroslavgreen/mplink:0.2.5}
+    container_name: mplink-node
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    sysctls:
+      - net.ipv4.ip_forward=1
+    ports:
+      # Web UI / REST API: localhost only (use an SSH tunnel or a TLS reverse proxy).
+      - "127.0.0.1:${UI_PORT:-8080}:8080"
+      # Primary WG/AWG listener.
+      - "${WG_PORT:-51820}:${WG_PORT:-51820}/udp"
+      # Auto-allocated per-link/client devices take ports above WG_PORT
+      # (51821-51840 when WG_PORT=51820). If you change WG_PORT, adjust this
+      # range (or publish custom listen_port values explicitly).
+      - "51821-51840:51821-51840/udp"
+    volumes:
+      - node-state:/var/lib/mplink
+    environment:
+      - MPLINK_ADMIN_TOKEN=${MPLINK_ADMIN_TOKEN:?set MPLINK_ADMIN_TOKEN in .env}
+    command:
+      - -node-name=${NODE_NAME:-remote-1}
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=${TUNNEL_ADDR:?set TUNNEL_ADDR in .env, e.g. 10.10.0.7/24}
+      - -listen-port=${WG_PORT:-51820}
+      - -api-listen=:8080
+      - -link-pool=${LINK_POOL:-10.200.0.0/16}
+      - -mesh
+      # Optional: serve a local LAN behind this node (comma-separated CIDRs):
+      # - -advertise-prefix=192.168.50.0/24
+      # Optional: act as an internet exit (NATs via eth0):
+      # - -exit-node
+      # Optional: native WG/AWG clients (requires -tunnel-addr):
+      # - -client-subnet=10.10.1.0/24
+      # Optional: SOCKS5/HTTP-CONNECT exit proxy (publish 127.0.0.1:1080:1080
+      # in ports when enabling it in the UI):
+      # - -proxy-listen=0.0.0.0:1080
+
+volumes:
+  node-state:

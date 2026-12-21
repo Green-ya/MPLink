@@ -1,0 +1,5 @@
+cmd/wgctrl/wgctrl
+*.test
+
+# IDE
+.vscode/

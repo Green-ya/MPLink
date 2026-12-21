@@ -1,0 +1,173 @@
+# MPLink stage: entry -> diamond of 4 middle nodes -> exit.
+#
+#                 mid3
+#                /    \
+#   entry - mid1        exit
+#                \    /
+#                 mid4
+#
+# Plus cross-links mid1-mid4 and mid2-mid3 so the diamond has full
+# east-west connectivity (8 links total):
+#   entry-mid1, entry-mid2,
+#   mid1-mid3, mid1-mid4, mid2-mid3, mid2-mid4,
+#   mid3-exit, mid4-exit
+#
+# Protocol: one stack per stage via $PROTO (wg default, awg where the host
+# kernel has the amneziawg module). Mixed-protocol links (wg on one edge,
+# awg on another) need multi-device support in the node and are a future
+# extension; the topology and pairing script are already link-oriented, so
+# only the node flags change when it lands.
+#
+# Web UI ports (host): entry 18080, mid1..mid4 18081..18084, exit 18085.
+#
+# State (identity, links, clients) lives in per-node named volumes under
+# /var/lib/mplink, so `up -d --build` and container recreation keep links.
+# `down` keeps them too; wipe the stage state with `down -v`.
+#
+# Usage:
+#   docker compose -f deploy/stage/docker-compose.yml up -d --build
+#   sh deploy/stage/pair.sh          # pairs every link, both directions
+#   sh deploy/stage/verify.sh        # waits for mesh, prints routes + ping
+#   docker compose -f deploy/stage/docker-compose.yml down       # keeps state
+#   docker compose -f deploy/stage/docker-compose.yml down -v    # wipes state
+
+name: mplink-stage
+
+x-node: &node
+  build:
+    context: ../..
+    dockerfile: deploy/stage/Dockerfile
+  cap_add:
+    - NET_ADMIN
+  sysctls:
+    # Mesh nodes forward IPIP-encapsulated transit between tunnels.
+    - net.ipv4.ip_forward=1
+  restart: "no"
+  environment:
+    # Optional: the Docker host's LAN subnet (e.g. 192.168.100.0/24). When
+    # set, a route to it via the bridge gateway is kept BEFORE the bridge
+    # default is dropped, so the published Web UIs stay reachable from the
+    # LAN. Without it the UIs of client/transit nodes are unreachable from
+    # outside (their replies would need the deleted default route).
+    - HOST_LAN=${HOST_LAN:-}
+    # Admin bearer token guarding /api/* (Sprint 5 auth). One token per
+    # deployment: the mesh transport authenticates with it too. Override
+    # with ADMIN_TOKEN=... in the environment; the default is stage-only.
+    - MPLINK_ADMIN_TOKEN=${ADMIN_TOKEN:-stage-admin-token}
+  # Client-side and transit nodes must prefer the learned mesh default route
+  # (internet exit) over the Docker bridge default, otherwise exit tests
+  # bypass the mesh. The WireGuard outer traffic uses the connected bridge
+  # route, so removing the default is safe. "$@" carries the service command.
+  entrypoint: ["/bin/sh", "-c", "if [ -n \"$$HOST_LAN\" ]; then GW=$(ip -4 route show default | awk '{print $$3; exit}'); ip route replace \"$$HOST_LAN\" via \"$$GW\" dev eth0; fi; ip route del default 2>/dev/null || true; exec /app/node \"$@\"", "mplink-init"]
+
+services:
+  entry:
+    <<: *node
+    container_name: mplink-stage-entry
+    ports:
+      - "18080:8080"
+      # Tunnel ports of the primary, link and client devices, so native
+      # clients outside Docker (e.g. the owner's Windows apps) can reach
+      # the gateway at <host>:5182x.
+      - "51820-51830:51820-51830/udp"
+    volumes: ["entry-state:/var/lib/mplink"]
+    command:
+      - -node-name=entry
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.1/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+      - -advertise-prefix=192.168.99.0/24
+      # Native clients (Sprint 6): static-address endpoints served by this
+      # gateway; the mesh sees the whole 10.10.1.0/24 as entry's prefix.
+      - -client-subnet=10.10.1.0/24
+
+  mid1:
+    <<: *node
+    container_name: mplink-stage-mid1
+    ports: ["18081:8080"]
+    volumes: ["mid1-state:/var/lib/mplink"]
+    command:
+      - -node-name=mid1
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.2/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+
+  mid2:
+    <<: *node
+    container_name: mplink-stage-mid2
+    ports: ["18082:8080"]
+    volumes: ["mid2-state:/var/lib/mplink"]
+    command:
+      - -node-name=mid2
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.3/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+
+  mid3:
+    <<: *node
+    container_name: mplink-stage-mid3
+    ports: ["18083:8080"]
+    volumes: ["mid3-state:/var/lib/mplink"]
+    command:
+      - -node-name=mid3
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.4/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+
+  mid4:
+    <<: *node
+    container_name: mplink-stage-mid4
+    ports: ["18084:8080"]
+    volumes: ["mid4-state:/var/lib/mplink"]
+    command:
+      - -node-name=mid4
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.5/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+
+  exit:
+    <<: *node
+    container_name: mplink-stage-exit
+    ports: ["18085:8080"]
+    volumes: ["exit-state:/var/lib/mplink"]
+    # The exit keeps its underlay default (it IS the internet path) and
+    # NATs mesh client traffic out of eth0, like a real exit node.
+    entrypoint: ["/bin/sh", "-c", "iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE; exec /app/node \"$@\"", "mplink-init"]
+    command:
+      - -node-name=exit
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=10.10.0.6/24
+      - -listen-port=51820
+      - -api-listen=:8080
+      - -mesh
+      - -exit-node
+
+volumes:
+  entry-state:
+  mid1-state:
+  mid2-state:
+  mid3-state:
+  mid4-state:
+  exit-state:

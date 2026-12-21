@@ -1,0 +1,105 @@
+# Three-node MPLink test network: entry (SOCKS5/HTTP-CONNECT proxy) -> mid
+# (relay) -> exit (internet gateway). Each service has a compose profile so
+# the same file runs on three separate hosts or all on one host.
+#
+# Host requirements (Linux):
+#   - wireguard kernel support; `ipip` for mesh transit
+#   - `amneziawg` kernel module (3.x) when PROTO=awg
+#   - Firewall open per host role (defaults, editable in .env):
+#       entry: UDP 39100 + 39101-39119
+#       mid:   UDP 39200 + 39201-39219
+#       exit:  UDP 39300 + 39301-39319
+#
+# Usage (three hosts):
+#   cp .env.example .env   # set MPLINK_ADMIN_TOKEN and PROTO
+#   on exit host:  docker compose --profile exit up -d
+#   on mid host:   docker compose --profile mid up -d
+#   on entry host: docker compose --profile entry up -d
+#   sh pair.sh <entry-ip> <mid-ip> <exit-ip>   # from a host with SSH access
+#
+# Usage (single test host):
+#   ENTRY_UI_PORT=8080 MID_UI_PORT=8081 EXIT_UI_PORT=8082 \
+#     docker compose --profile entry --profile mid --profile exit up -d
+name: mplink-chain
+
+x-node: &node
+  image: ${MPLINK_IMAGE:-yaroslavgreen/mplink:0.2.5}
+  restart: unless-stopped
+  cap_add:
+    - NET_ADMIN
+  sysctls:
+    - net.ipv4.ip_forward=1
+  environment:
+    - MPLINK_ADMIN_TOKEN=${MPLINK_ADMIN_TOKEN:?set MPLINK_ADMIN_TOKEN in .env}
+
+services:
+  entry:
+    <<: *node
+    profiles: ["entry"]
+    container_name: mplink-entry
+    ports:
+      - "127.0.0.1:${ENTRY_UI_PORT:-8080}:8080"
+      - "${ENTRY_WG_PORT:-39100}:${ENTRY_WG_PORT:-39100}/udp"
+      - "${ENTRY_LINK_PORTS:-39101-39119}:${ENTRY_LINK_PORTS:-39101-39119}/udp"
+      # Local SOCKS5/HTTP-CONNECT proxy: exposed on host loopback only.
+      - "127.0.0.1:${ENTRY_PROXY_PORT:-11080}:1080"
+    volumes: ["entry-state:/var/lib/mplink"]
+    command:
+      - -node-name=${ENTRY_NAME:-entry}
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=${ENTRY_ADDR:-10.10.0.1/24}
+      - -listen-port=${ENTRY_WG_PORT:-39100}
+      - -api-listen=:8080
+      - -link-pool=${LINK_POOL:-10.200.0.0/16}
+      - -mesh
+      - -proxy-listen=0.0.0.0:1080
+
+  mid:
+    <<: *node
+    profiles: ["mid"]
+    container_name: mplink-mid
+    ports:
+      - "127.0.0.1:${MID_UI_PORT:-8080}:8080"
+      - "${MID_WG_PORT:-39200}:${MID_WG_PORT:-39200}/udp"
+      - "${MID_LINK_PORTS:-39201-39219}:${MID_LINK_PORTS:-39201-39219}/udp"
+    volumes: ["mid-state:/var/lib/mplink"]
+    command:
+      - -node-name=${MID_NAME:-mid}
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=${MID_ADDR:-10.10.0.2/24}
+      - -listen-port=${MID_WG_PORT:-39200}
+      - -api-listen=:8080
+      - -link-pool=${LINK_POOL:-10.200.0.0/16}
+      - -mesh
+
+  exit:
+    <<: *node
+    profiles: ["exit"]
+    container_name: mplink-exit
+    ports:
+      - "127.0.0.1:${EXIT_UI_PORT:-8080}:8080"
+      - "${EXIT_WG_PORT:-39300}:${EXIT_WG_PORT:-39300}/udp"
+      - "${EXIT_LINK_PORTS:-39301-39319}:${EXIT_LINK_PORTS:-39301-39319}/udp"
+    volumes: ["exit-state:/var/lib/mplink"]
+    # NAT mesh/proxy traffic out of the underlay interface (eth0).
+    entrypoint: ["/bin/sh", "-c", "iptables -t nat -C POSTROUTING -o eth0 -j MASQUERADE 2>/dev/null || iptables -t nat -A POSTROUTING -o eth0 -j MASQUERADE; exec /app/node \"$@\"", "mplink-init"]
+    command:
+      - -node-name=${EXIT_NAME:-exit}
+      - -proto=${PROTO:-wg}
+      - -iface=wg0
+      - -state=/var/lib/mplink/state.db
+      - -tunnel-addr=${EXIT_ADDR:-10.10.0.3/24}
+      - -listen-port=${EXIT_WG_PORT:-39300}
+      - -api-listen=:8080
+      - -link-pool=${LINK_POOL:-10.200.0.0/16}
+      - -mesh
+      - -exit-node
+
+volumes:
+  entry-state:
+  mid-state:
+  exit-state:
