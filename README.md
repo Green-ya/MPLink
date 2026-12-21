@@ -1,11 +1,7 @@
 # 🔗 MPLink
 
-**Статус: MVP / v1.0 + Sprint 8 завершён.** Спринты 1–8 пройдены (Foundation,
-Pairing + UI, AmneziaWG, Mesh Router Engine, Hardening, Native-client
-configurator, Multi-protocol links, управление линками + маршруты клиентов +
-exit-прокси); далее Sprint 9 (аудит безопасности). Спецификация, правила
-разработки и текущее состояние — в [AGENTS.md](AGENTS.md), спринты — в
-[docs/sprints/](docs/sprints/).
+**Статус: рабочий MVP (v0.2.5), активная разработка.** Спецификация и правила
+разработки — в [AGENTS.md](AGENTS.md).
 
 MPLink — Multi-Protocol P2P Mesh & VPN Gateway. Минималистичный VPN/mesh-шлюз на Go:
 один статический бинарь + встроенный SPA + образ на Alpine. Без внешних БД,
@@ -97,8 +93,9 @@ sh scripts/acceptance-client.sh           # нативный клиент по �
 
 ### Удалённая нода (готовый образ)
 
-Образ `yaroslavgreen/mplink:0.2.1` (тег релиза `v0.2.1`, ~18 МБ, `linux/amd64`;
-диагностика линков и NAT-пейринг без белого IP).
+Образ `yaroslavgreen/mplink:0.2.5` (тег релиза `v0.2.5`, ~18 МБ, `linux/amd64`;
+диагностика линков, NAT-пейринг без белого IP, компактный профиль обфускации
+AWG).
 Готовая тестовая сеть из 3 нод (`entry` с прокси → `mid` → `exit`) на
 кастомных портах — `deploy/chain/` ([инструкция](deploy/chain/README.md)).
 Готовый compose для чистой ноды на VPS с белым IP — `deploy/node/`:
@@ -126,7 +123,7 @@ ssh -L 8080:127.0.0.1:8080 root@<белый-IP>   # UI: http://127.0.0.1:8080
    стейдж с `HOST_LAN=<белый-IP>/32`.
 
 Публикация образа (после `docker login -u yaroslavgreen`):
-`docker push yaroslavgreen/mplink:0.1.1 && docker push yaroslavgreen/mplink:latest`.
+`docker push yaroslavgreen/mplink:<version> && docker push yaroslavgreen/mplink:latest`.
 
 ## 🧪 Тесты
 
@@ -140,20 +137,18 @@ go build ./... && go vet ./... && test -z "$(gofmt -l .)" && go test ./...
 
 ## 🗺 Дорожная карта
 
-Спецификации и история спринтов — в [docs/sprints/](docs/sprints/).
-Дорожная карта v1.0 и Sprint 7 **закрыты** (приёмка Sprint 7:
-`scripts/acceptance-multilink.sh` на лабораторном стенде).
+Реализовано: mesh-движок (distance-vector + IPIP-транзит), линки WG + AWG
+на одной ноде, пейринг токенами через REST/SPA, диагностика линков +
+NAT-пейринг без белого IP, профили обфускации AWG, конфигуратор нативных
+клиентов (wg-quick / AmneziaWG / MikroTik) с явным списком маршрутов,
+управление линками (удаление, редактирование endpoint пира, смена
+`listen_port` / протокола `wg↔awg` с перевыпуском токена), SOCKS5 /
+HTTP-CONNECT прокси с выходом через выбранную exit-ноду, бэкап/восстановление
+ноды.
 
-**Sprint 8 — завершён:**
-- Управление линками: удаление, редактирование endpoint пира, смена своего
-  `listen_port` / протокола `wg↔awg` с перевыпуском токена.
-- Явный список маршрутов при создании клиента (`POST /api/clients` + UI).
-- Опциональный SOCKS5 / HTTP-CONNECT прокси с выходом через выбранную exit-ноду
-  (`GET`/`PUT /api/proxy` + панель в UI).
-
-**Sprint 9 — запланирован:** полноценный аудит безопасности и тесты
-(таймауты и rate-limit HTTP-сервера, срок жизни pairing-токенов, fuzzing,
-`govulncheck`, `-race`, hardening контейнера).
+Дальше: полноценный аудит безопасности и тесты (таймауты и rate-limit
+HTTP-сервера, срок жизни pairing-токенов, fuzzing, `govulncheck`, `-race`,
+hardening контейнера).
 
 Бэклог:
 - Переключатель «отвечать на ICMP/traceroute» в GUI (для диагностики mtr);
@@ -163,10 +158,8 @@ go build ./... && go vet ./... && test -z "$(gofmt -l .)" && go test ./...
 
 ## 📄 Статус и лицензия
 
-Проект **приватный**. MVP достигнут (дорожная карта v1.0 закрыта), но API и
-форматы пока могут меняться без предупреждения, для продакшена не готов.
-Лицензия на данный момент не выбрана — правила использования кода определяются
-владельцем репозитория.
+Проект публикуется на ранних стадиях: API и форматы пока могут меняться без
+предупреждения, для продакшена не готов. Лицензия — MIT (см. [LICENSE](LICENSE)).
 
 ## 🤖 О происхождении кода
 
